@@ -1,0 +1,621 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Flame, 
+  Wind, 
+  BookOpen, 
+  History, 
+  PlusCircle, 
+  Timer, 
+  ChevronRight,
+  ShieldCheck,
+  BrainCircuit,
+  AlertCircle,
+  Save,
+  Trash2,
+  CheckCircle2,
+  XCircle,
+  HelpCircle,
+  Trophy,
+  Sparkles,
+  Heart,
+  Wand2,
+  MessageSquareQuote,
+  Loader2,
+  UserCircle2,
+  Send,
+  RefreshCcw,
+  MessageCircle
+} from 'lucide-react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, onAuthStateChanged, signInAnonymously, signInWithCustomToken } from 'firebase/auth';
+import { getFirestore, collection, addDoc, onSnapshot, doc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+
+// --- Firebase Configuration ---
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'anger-mgmt-edu-001';
+
+// --- Gemini API Utility ---
+const apiKey = ""; // Environment provides key
+const GEMINI_MODEL = "gemini-2.5-flash-preview-09-2025";
+
+const callGemini = async (userPrompt, systemInstruction) => {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+  
+  const payload = {
+    contents: [{ parts: [{ text: userPrompt }] }],
+    systemInstruction: { parts: [{ text: systemInstruction }] }
+  };
+
+  const fetchWithRetry = async (retries = 5, delay = 1000) => {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      return await response.json();
+    } catch (error) {
+      if (retries > 0) {
+        await new Promise(res => setTimeout(res, delay));
+        return fetchWithRetry(retries - 1, delay * 2);
+      }
+      throw error;
+    }
+  };
+
+  const result = await fetchWithRetry();
+  return result.candidates?.[0]?.content?.parts?.[0]?.text;
+};
+
+// --- Cute Illustration Component ---
+const CalmMascot = () => (
+  <svg viewBox="0 0 200 200" className="w-48 h-48 mx-auto animate-bounce-slow">
+    <circle cx="100" cy="100" r="60" fill="#FDE68A" />
+    <circle cx="100" cy="100" r="50" fill="#FCD34D" />
+    <circle cx="75" cy="110" r="8" fill="#FCA5A5" opacity="0.6" />
+    <circle cx="125" cy="110" r="8" fill="#FCA5A5" opacity="0.6" />
+    <circle cx="80" cy="95" r="4" fill="#4B5563" />
+    <circle cx="120" cy="95" r="4" fill="#4B5563" />
+    <path d="M 85 115 Q 100 130 115 115" stroke="#4B5563" strokeWidth="3" strokeLinecap="round" fill="none" />
+    {[0, 45, 90, 135, 180, 225, 270, 315].map((angle) => (
+      <rect key={angle} x="95" y="25" width="10" height="20" rx="5" fill="#FCD34D" transform={`rotate(${angle} 100 100)`} />
+    ))}
+  </svg>
+);
+
+// --- Components ---
+
+const Header = ({ user }) => (
+  <header className="bg-white/80 backdrop-blur-md border-b border-slate-100 px-4 py-3 sticky top-0 z-50">
+    <div className="max-w-md mx-auto flex justify-between items-center">
+      <div className="flex items-center gap-2">
+        <div className="bg-rose-500 p-2 rounded-xl shadow-sm">
+          <Flame className="text-white w-5 h-5" />
+        </div>
+        <h1 className="font-bold text-slate-800 text-lg tracking-tight">AngerMgmt <span className="text-rose-500">Trainer</span></h1>
+      </div>
+      {user && (
+        <div className="bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
+          <span className="text-[10px] text-slate-400 font-mono block">ID: {user.uid.substring(0, 6)}</span>
+        </div>
+      )}
+    </div>
+  </header>
+);
+
+const Nav = ({ activeTab, setActiveTab }) => (
+  <nav className="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-lg border-t border-slate-100 flex justify-around py-3 px-1 z-50">
+    {[
+      { id: 'home', icon: BookOpen, label: '学ぶ' },
+      { id: 'quiz', icon: HelpCircle, label: 'クイズ' },
+      { id: 'roleplay', icon: MessageCircle, label: '練習' },
+      { id: 'timer', icon: Timer, label: '6秒' },
+      { id: 'log', icon: PlusCircle, label: '記録' },
+      { id: 'history', icon: History, label: '分析' },
+    ].map((tab) => (
+      <button 
+        key={tab.id}
+        onClick={() => setActiveTab(tab.id)}
+        className={`flex flex-col items-center gap-1 min-w-[50px] transition-colors ${activeTab === tab.id ? 'text-rose-500' : 'text-slate-400'}`}
+      >
+        <tab.icon className="w-5 h-5" />
+        <span className="text-[10px] font-bold">{tab.label}</span>
+      </button>
+    ))}
+  </nav>
+);
+
+const StartScreen = ({ onStart }) => (
+  <div className="min-h-screen bg-gradient-to-b from-amber-50 to-white flex flex-col items-center justify-center p-8 text-center">
+    <div className="space-y-8 animate-in fade-in duration-700">
+      <CalmMascot />
+      <div className="space-y-3">
+        <div className="inline-flex items-center gap-2 bg-amber-100 text-amber-700 px-3 py-1 rounded-full text-xs font-bold">
+          <Sparkles className="w-3 h-3" /> 心のパーソナルトレーナー
+        </div>
+        <h2 className="text-3xl font-black text-slate-800">感情を味方にする</h2>
+        <p className="text-slate-500 text-sm leading-relaxed max-w-[280px] mx-auto">
+          怒りをガマンするのではなく、<br />うまく付き合って、もっと穏やかに。
+        </p>
+      </div>
+      <button 
+        onClick={onStart}
+        className="group relative w-full max-w-[240px] bg-rose-500 hover:bg-rose-600 text-white py-4 rounded-2xl font-bold shadow-xl transition-all active:scale-95"
+      >
+        はじめる
+        <div className="absolute -top-2 -right-2 bg-white text-rose-500 p-1 rounded-full shadow-md border border-rose-100">
+          <Heart className="w-4 h-4 fill-current" />
+        </div>
+      </button>
+    </div>
+  </div>
+);
+
+const RoleplayTab = () => {
+  const [scenario, setScenario] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const scrollRef = useRef(null);
+
+  const scenarios = [
+    { id: 1, title: "不注意な部下を注意する", description: "何度も同じミスを繰り返す部下に対し、感情的にならずに状況を伝える練習です。", role: "あなたは少し不注意で、ミスを指摘されると萎縮したり言い訳をしてしまう若手社員「田中さん」です。" },
+    { id: 2, title: "急ぎの仕事を頼む上司", description: "定時直前に無理な納期で仕事を振ってくる上司に対し、冷静に交渉する練習です。", role: "あなたは仕事熱心すぎるあまり、周囲の状況を考えず無理な依頼をしてしまう上司「佐藤部長」です。" },
+    { id: 3, title: "不機嫌な同僚との調整", description: "話しにくい雰囲気を出している同僚に、必要な情報共有を依頼する練習です。", role: "あなたは現在非常に忙しく、余裕がなくて不機嫌な態度をとってしまう同僚「鈴木さん」です。" }
+  ];
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  const startRoleplay = (s) => {
+    setScenario(s);
+    setMessages([{ role: 'ai', text: `（${s.title}のシミュレーションを開始します。対話の準備ができたら声をかけてください。相手役の${s.role.split('「')[1].split('」')[0]}になりきって返信します。）` }]);
+    setFeedback(null);
+  };
+
+  const sendMessage = async () => {
+    if (!input.trim() || loading) return;
+    const userText = input;
+    setInput('');
+    setMessages(prev => [...prev, { role: 'user', text: userText }]);
+    setLoading(true);
+
+    try {
+      const chatHistory = messages.map(m => `${m.role === 'ai' ? '相手' : '自分'}: ${m.text}`).join('\n');
+      const prompt = `現在の会話履歴:\n${chatHistory}\n自分: ${userText}\n\n上記の会話を続けてください。あなたは${scenario.role}。簡潔に、相手を困らせたり、少しカチンとさせるような現実的な反応を返してください。`;
+      const system = `あなたは職場の対話トレーニング用AIです。ユーザーが指定した状況に基づき、${scenario.role}として振る舞ってください。`;
+      const response = await callGemini(prompt, system);
+      setMessages(prev => [...prev, { role: 'ai', text: response }]);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const getFeedback = async () => {
+    setLoading(true);
+    try {
+      const chatHistory = messages.map(m => `${m.role === 'ai' ? '相手' : '自分'}: ${m.text}`).join('\n');
+      const prompt = `以下の対話トレーニングの履歴を分析し、ユーザーのアンガーマネジメント（冷静さ、伝え方、相手への配慮）についてフィードバックしてください。\n\n対話履歴:\n${chatHistory}\n\n要件:\n1. 良かった点（冷静に伝えられた部分など）を褒めてください。\n2. 改善点（もっとこう言うと怒りを煽らずに済んだなど）を具体的に提案してください。\n3. 全体を「加点方式」で励ましのトーンでまとめてください。200文字程度。`;
+      const system = "あなたはプロのアンガーマネジメント・コーチです。ロールプレイのフィードバックを行います。";
+      const res = await callGemini(prompt, system);
+      setFeedback(res);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (!scenario) {
+    return (
+      <div className="p-4 pb-24 space-y-4">
+        <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+          <MessageCircle className="text-indigo-500" /> ✨ AI 対話練習
+        </h2>
+        <p className="text-sm text-slate-500 px-1">実際の場面を想定して、AIを相手に「冷静に伝える練習」をしてみましょう。</p>
+        <div className="space-y-3 pt-2">
+          {scenarios.map(s => (
+            <button 
+              key={s.id} 
+              onClick={() => startRoleplay(s)}
+              className="w-full text-left bg-white p-5 rounded-[2rem] border border-slate-100 shadow-sm hover:shadow-md transition-all active:scale-95"
+            >
+              <h3 className="font-bold text-slate-800 mb-1">{s.title}</h3>
+              <p className="text-xs text-slate-500 leading-relaxed">{s.description}</p>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-[85vh] p-4 pb-24">
+      <div className="flex justify-between items-center mb-4">
+        <button onClick={() => setScenario(null)} className="text-xs text-slate-400 font-bold flex items-center gap-1">
+          <ChevronRight className="w-3 h-3 rotate-180" /> 戻る
+        </button>
+        <span className="text-[10px] font-bold bg-indigo-50 text-indigo-500 px-3 py-1 rounded-full">{scenario.title}</span>
+      </div>
+
+      <div ref={scrollRef} className="flex-1 overflow-y-auto space-y-4 mb-4 pr-1 scroll-smooth">
+        {messages.map((m, i) => (
+          <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div className={`max-w-[85%] p-3 rounded-2xl text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'bg-rose-500 text-white rounded-tr-none' : 'bg-white border border-slate-100 text-slate-700 rounded-tl-none'}`}>
+              {m.text}
+            </div>
+          </div>
+        ))}
+        {loading && !feedback && (
+          <div className="flex justify-start">
+            <div className="bg-slate-100 p-3 rounded-2xl rounded-tl-none animate-pulse">
+              <Loader2 className="w-4 h-4 animate-spin text-slate-400" />
+            </div>
+          </div>
+        )}
+        {feedback && (
+          <div className="bg-indigo-50 p-5 rounded-[2rem] border border-indigo-100 animate-in zoom-in duration-300">
+            <div className="flex items-center gap-2 mb-2 text-indigo-700 font-bold text-xs uppercase tracking-wider">
+              <Sparkles className="w-4 h-4" /> AI コーチのアドバイス
+            </div>
+            <p className="text-sm text-indigo-900 leading-relaxed">{feedback}</p>
+          </div>
+        )}
+      </div>
+
+      {!feedback ? (
+        <div className="space-y-3">
+          <div className="relative">
+            <input 
+              type="text" 
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && sendMessage()}
+              placeholder="メッセージを入力..."
+              className="w-full bg-white border border-slate-100 rounded-2xl p-4 pr-12 text-sm focus:ring-2 focus:ring-rose-500 focus:outline-none shadow-sm"
+            />
+            <button 
+              onClick={sendMessage}
+              disabled={!input.trim() || loading}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-rose-500 disabled:text-slate-200"
+            >
+              <Send className="w-5 h-5" />
+            </button>
+          </div>
+          <button 
+            onClick={getFeedback}
+            disabled={messages.length < 3 || loading}
+            className="w-full bg-indigo-600 text-white py-3 rounded-xl text-xs font-black shadow-lg shadow-indigo-100 flex items-center justify-center gap-2 disabled:opacity-50"
+          >
+            <Sparkles className="w-4 h-4" /> ✨ AI フィードバックを受ける
+          </button>
+        </div>
+      ) : (
+        <button 
+          onClick={() => setScenario(null)}
+          className="w-full bg-slate-800 text-white py-4 rounded-xl font-bold flex items-center justify-center gap-2"
+        >
+          <RefreshCcw className="w-4 h-4" /> 別のシナリオで練習する
+        </button>
+      )}
+    </div>
+  );
+};
+
+const LearningTab = () => {
+  const sections = [
+    { title: "なぜ怒りは生まれる？", icon: <BrainCircuit className="w-5 h-5 text-indigo-500" />, content: "怒りは「〜すべき」というコアビリーフと現実がズレた時に生まれます。それは自分自身が作り出しているものであり、コントロール可能です。" },
+    { title: "魔法の6秒ルール", icon: <Timer className="w-5 h-5 text-rose-500" />, content: "怒りの波は最初の6秒がピーク。この時間を深呼吸などで乗り切れば、理性が戻り、冷静な判断が可能になります。" },
+    { title: "感情の温度計", icon: <AlertCircle className="w-5 h-5 text-amber-500" />, content: "「今の怒りは何点？」と考えるだけで、脳は感情モードから分析モードへ。客観的になるための最強のステップです。" },
+    { title: "自分をほめる加点方式", icon: <ShieldCheck className="w-5 h-5 text-emerald-500" />, content: "理想の押し付けではなく、できたことを認める。自分と他人の小さな変化を「成長」として捉える心の余裕を持ちましょう。" }
+  ];
+  return (
+    <div className="p-4 pb-24 space-y-4">
+      <div className="flex items-center gap-2 mb-2">
+        <Sparkles className="w-5 h-5 text-amber-500" />
+        <h2 className="text-xl font-bold text-slate-800">メソッドを学ぶ</h2>
+      </div>
+      {sections.map((s, i) => (
+        <div key={i} className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm">
+          <div className="flex items-center gap-3 mb-3">
+            <div className="p-2 rounded-xl bg-slate-50">{s.icon}</div>
+            <h3 className="font-bold text-slate-700">{s.title}</h3>
+          </div>
+          <p className="text-sm text-slate-500 leading-relaxed">{s.content}</p>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const QuizTab = () => {
+  const questions = [
+    { q: "怒りのピークは発生してから何秒間と言われていますか？", options: ["3秒", "6秒", "15秒"], ans: 1, exp: "最初の6秒間をやり過ごすことで、理性が働き出し冷静になれると言われています。" },
+    { q: "自分が信じている「〜であるべき」という価値観を何と呼びますか？", options: ["コアビリーフ", "メンタルガード", "セルフスタンダード"], ans: 0, exp: "コアビリーフと現実とのギャップが、怒りの火種となります。" }
+  ];
+  const [current, setCurrent] = useState(0);
+  const [selected, setSelected] = useState(null);
+  const [showResult, setShowResult] = useState(false);
+  const [score, setScore] = useState(0);
+  const [finished, setFinished] = useState(false);
+
+  const handleSelect = (index) => {
+    if (showResult) return;
+    setSelected(index);
+    setShowResult(true);
+    if (index === questions[current].ans) setScore(s => s + 1);
+  };
+
+  const nextQuestion = () => {
+    if (current + 1 < questions.length) {
+      setCurrent(c => c + 1);
+      setSelected(null);
+      setShowResult(false);
+    } else setFinished(true);
+  };
+
+  if (finished) return (
+    <div className="p-8 text-center space-y-6">
+      <Trophy className="w-16 h-16 text-amber-500 mx-auto" />
+      <h2 className="text-2xl font-black text-slate-800">お疲れ様でした！</h2>
+      <p className="text-slate-500">スコア: {score} / {questions.length}</p>
+      <button onClick={() => setFinished(false) || setCurrent(0) || setScore(0)} className="w-full bg-slate-800 text-white py-4 rounded-2xl font-bold">もう一度挑戦</button>
+    </div>
+  );
+
+  return (
+    <div className="p-4 pb-24 space-y-6">
+      <h2 className="text-xl font-bold text-slate-800">理解度クイズ</h2>
+      <div className="bg-white p-6 rounded-[2.5rem] border border-slate-100 shadow-sm space-y-6">
+        <h3 className="font-bold text-slate-700">{questions[current].q}</h3>
+        <div className="space-y-3">
+          {questions[current].options.map((opt, i) => (
+            <button key={i} onClick={() => handleSelect(i)} disabled={showResult} className={`w-full text-left p-4 rounded-2xl border-2 transition-all ${showResult ? (i === questions[current].ans ? 'border-emerald-500 bg-emerald-50' : i === selected ? 'border-rose-500 bg-rose-50' : 'border-slate-50') : 'border-slate-50 hover:bg-rose-50'}`}>
+              {opt}
+            </button>
+          ))}
+        </div>
+        {showResult && (
+          <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100">
+            <p className="text-xs font-bold text-slate-400 mb-1">解説</p>
+            <p className="text-sm text-slate-600">{questions[current].exp}</p>
+            <button onClick={nextQuestion} className="mt-5 w-full bg-rose-500 text-white py-4 rounded-xl font-bold">次へ</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const TimerTab = () => {
+  const [seconds, setSeconds] = useState(6);
+  const [isActive, setIsActive] = useState(false);
+  useEffect(() => {
+    let interval = null;
+    if (isActive && seconds > 0) interval = setInterval(() => setSeconds(s => s - 1), 1000);
+    else if (seconds === 0) { setIsActive(false); clearInterval(interval); }
+    return () => clearInterval(interval);
+  }, [isActive, seconds]);
+  return (
+    <div className="p-4 pb-24 flex flex-col items-center justify-center min-h-[60vh] space-y-10 text-center">
+      <h2 className="text-2xl font-black text-slate-800">6秒待機モード</h2>
+      <div className={`w-56 h-56 rounded-[3rem] flex items-center justify-center text-7xl font-black ${isActive ? 'bg-rose-50 text-rose-500 shadow-2xl border-4 border-rose-200' : 'bg-slate-50 text-slate-300 border-4 border-slate-100'}`}>
+        {seconds}
+      </div>
+      <button onClick={() => setSeconds(6) || setIsActive(true)} className="w-full max-w-[280px] bg-rose-500 text-white py-5 rounded-2xl font-black shadow-xl">
+        {isActive ? '待機中...' : 'カウント開始！'}
+      </button>
+    </div>
+  );
+};
+
+const LogTab = ({ user, onSave }) => {
+  const [intensity, setIntensity] = useState(5);
+  const [trigger, setTrigger] = useState('');
+  const [belief, setBelief] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [reframe, setReframe] = useState(null);
+  const [reframing, setReframing] = useState(false);
+
+  const handleReframe = async () => {
+    if (!trigger) return;
+    setReframing(true);
+    try {
+      const prompt = `以下の状況をアンガーマネジメントの視点からリフレーミングしてください。
+出来事: ${trigger}
+コアビリーフ: ${belief}
+要件: 
+1. 相手や自分を責めるのではなく、システムや偶然、または前向きな捉え方に変換してください。
+2. 簡潔かつ温かみのある言葉で、心を落ち着かせるためのアドバイスを100文字程度で提供してください。`;
+      const system = "あなたは認知行動療法とアンガーマネジメントの専門家です。ユーザーの怒りの出来事を穏やかで建設的な視点にリフレーミングします。";
+      const result = await callGemini(prompt, system);
+      setReframe(result);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setReframing(false);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!trigger || !user) return;
+    setLoading(true);
+    try {
+      const collectionRef = collection(db, 'artifacts', appId, 'users', user.uid, 'angerLogs');
+      await addDoc(collectionRef, { intensity, trigger, belief, timestamp: serverTimestamp() });
+      setTrigger(''); setBelief(''); setIntensity(5); setReframe(null);
+      onSave(); 
+    } catch (err) { console.error(err); } finally { setLoading(false); }
+  };
+
+  return (
+    <div className="p-4 pb-24 space-y-6">
+      <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2"><PlusCircle className="text-rose-500" /> アンガーログを記録</h2>
+      <form onSubmit={handleSubmit} className="space-y-6 bg-white p-6 rounded-[2.5rem] border border-slate-100 shadow-sm">
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-3 flex justify-between">
+            <span>怒りの強さ</span><span className="text-rose-500">Lv. {intensity}</span>
+          </label>
+          <input type="range" min="1" max="10" value={intensity} onChange={(e) => setIntensity(Number(e.target.value))} className="w-full accent-rose-500" />
+        </div>
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-2">出来事</label>
+          <textarea required value={trigger} onChange={(e) => setTrigger(e.target.value)} className="w-full border-slate-100 bg-slate-50 rounded-2xl p-4 text-sm focus:ring-rose-500 min-h-[100px]" placeholder="何がありましたか？" />
+          <div className="mt-2 flex justify-end">
+            <button type="button" onClick={handleReframe} disabled={!trigger || reframing} className="text-[11px] font-bold bg-amber-50 text-amber-600 px-3 py-1.5 rounded-full border border-amber-100 flex items-center gap-1 hover:bg-amber-100 disabled:opacity-50">
+              {reframing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Wand2 className="w-3 h-3" />} ✨ AI リフレーミング
+            </button>
+          </div>
+        </div>
+        {reframe && (
+          <div className="bg-amber-50 p-4 rounded-2xl border border-amber-100 text-xs text-amber-800 leading-relaxed italic animate-in slide-in-from-top-2">
+            <Sparkles className="w-4 h-4 mb-1" /> {reframe}
+          </div>
+        )}
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-2">コアビリーフ（〜すべき）</label>
+          <textarea value={belief} onChange={(e) => setBelief(e.target.value)} className="w-full border-slate-100 bg-slate-50 rounded-2xl p-4 text-sm focus:ring-rose-500 min-h-[80px]" placeholder="本来どうあるべきだと思いましたか？" />
+        </div>
+        <button disabled={loading || !trigger} className="w-full bg-slate-800 text-white py-4 rounded-2xl font-bold flex justify-center gap-2">
+          {loading ? '保存中...' : <><Save className="w-5 h-5" /> 保存する</>}
+        </button>
+      </form>
+    </div>
+  );
+};
+
+const HistoryTab = ({ user }) => {
+  const [logs, setLogs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [analysis, setAnalysis] = useState(null);
+  const [analyzing, setAnalyzing] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    const collectionRef = collection(db, 'artifacts', appId, 'users', user.uid, 'angerLogs');
+    const unsubscribe = onSnapshot(collectionRef, (snapshot) => {
+      const logData = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0));
+      setLogs(logData); setLoading(false);
+    }, (err) => { console.error(err); setLoading(false); });
+    return () => unsubscribe();
+  }, [user]);
+
+  const handleAnalysis = async () => {
+    if (logs.length === 0) return;
+    setAnalyzing(true);
+    try {
+      const logsSummary = logs.map(l => `[強さ:${l.intensity}] 出来事:${l.trigger} 期待:${l.belief || 'なし'}`).join('\n');
+      const prompt = `以下の怒りログを分析して、ユーザーの怒りのパターンや共通の思考の癖を特定してください。
+ログ一覧:
+${logsSummary}
+
+要件:
+1. 怒りのトリガーの傾向を要約してください。
+2. 共通する「コアビリーフ」について指摘してください。
+3. 今後の生活や仕事で意識すべきアドバイスを、優しく励ますトーンで提供してください。
+4. 全体を300文字程度にまとめてください。`;
+      const system = "あなたはプロのアンガーマネジメント・カウンセラーです。ユーザーの感情ログを深く分析し、成長のための具体的なフィードバックを提供します。";
+      const result = await callGemini(prompt, system);
+      setAnalysis(result);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  if (loading) return <div className="p-12 text-center">データを集めています...</div>;
+
+  return (
+    <div className="p-4 pb-24 space-y-6">
+      <div className="flex justify-between items-center">
+        <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2"><History className="text-rose-500" /> 分析と履歴</h2>
+        {logs.length > 0 && (
+          <button onClick={handleAnalysis} disabled={analyzing} className="text-[11px] font-bold bg-indigo-50 text-indigo-600 px-3 py-1.5 rounded-full border border-indigo-100 flex items-center gap-1">
+            {analyzing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />} ✨ AI 振り返り分析
+          </button>
+        )}
+      </div>
+
+      {analysis && (
+        <div className="bg-indigo-50 p-6 rounded-[2.5rem] border border-indigo-100 animate-in zoom-in duration-300">
+          <div className="flex items-center gap-2 mb-3 text-indigo-700 font-bold text-sm">
+            <MessageSquareQuote className="w-5 h-5" /> AI カウンセラーの分析
+          </div>
+          <p className="text-sm text-indigo-900 leading-relaxed whitespace-pre-wrap">{analysis}</p>
+          <button onClick={() => setAnalysis(null)} className="mt-4 text-[10px] text-indigo-400 font-bold uppercase underline">閉じる</button>
+        </div>
+      )}
+
+      {logs.length === 0 ? (
+        <div className="bg-white p-12 text-center rounded-[2.5rem] border border-slate-100 shadow-sm">
+          <p className="text-slate-400">まだ記録がありません。</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="bg-gradient-to-r from-rose-500 to-rose-400 p-6 rounded-[3rem] text-white flex justify-between shadow-lg">
+            <div><p className="text-[10px] font-black opacity-80 uppercase tracking-widest">平均怒り</p><p className="text-3xl font-black">{(logs.reduce((acc, curr) => acc + curr.intensity, 0) / logs.length).toFixed(1)}</p></div>
+            <div className="text-right"><p className="text-[10px] font-black opacity-80 uppercase tracking-widest">ログ数</p><p className="text-3xl font-black">{logs.length}</p></div>
+          </div>
+          {logs.map(log => (
+            <div key={log.id} className="bg-white border border-slate-50 rounded-3xl p-5 shadow-sm relative group">
+              <div className="flex justify-between mb-3">
+                <span className="text-[10px] text-slate-400 font-bold px-3 py-1 bg-slate-50 rounded-full">{log.timestamp ? new Date(log.timestamp.seconds * 1000).toLocaleDateString() : '...'}</span>
+                <span className={`text-[10px] font-black px-3 py-1 rounded-full ${log.intensity > 7 ? 'bg-rose-100 text-rose-600' : 'bg-amber-100 text-amber-600'}`}>Lv. {log.intensity}</span>
+              </div>
+              <p className="font-bold text-slate-700 text-sm mb-2">{log.trigger}</p>
+              {log.belief && <p className="text-[11px] text-slate-500 bg-slate-50 p-3 rounded-2xl italic leading-relaxed">期待: {log.belief}</p>}
+              <button onClick={() => deleteDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'angerLogs', log.id))} className="absolute top-5 right-5 text-slate-200 hover:text-rose-400"><Trash2 className="w-4 h-4" /></button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [activeTab, setActiveTab] = useState('home');
+  const [hasStarted, setHasStarted] = useState(false);
+
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) await signInWithCustomToken(auth, __initial_auth_token);
+        else await signInAnonymously(auth);
+      } catch (err) { console.error(err); }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  if (!hasStarted) return <StartScreen onStart={() => setHasStarted(true)} />;
+
+  return (
+    <div className="min-h-screen bg-white text-slate-900 font-sans pb-24">
+      <Header user={user} />
+      <main className="max-w-md mx-auto">
+        {activeTab === 'home' && <LearningTab />}
+        {activeTab === 'quiz' && <QuizTab />}
+        {activeTab === 'roleplay' && <RoleplayTab />}
+        {activeTab === 'timer' && <TimerTab />}
+        {activeTab === 'log' && <LogTab user={user} onSave={() => setActiveTab('history')} />}
+        {activeTab === 'history' && <HistoryTab user={user} />}
+      </main>
+      <Nav activeTab={activeTab} setActiveTab={setActiveTab} />
+    </div>
+  );
+}
